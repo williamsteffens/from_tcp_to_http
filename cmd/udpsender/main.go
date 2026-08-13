@@ -50,6 +50,10 @@ func getLinesChannel(f io.ReadCloser) <-chan string {
 }
 
 func main() {
+	addr := net.UDPAddr{
+		Port: 42069,
+		IP:   net.ParseIP("127.0.0.1"),
+	}
 	udpaddr, err := net.ResolveUDPAddr("udp", ":42069")
 	listener, err := net.DialUDP("udp", nil, udpaddr)
 	if err != nil {

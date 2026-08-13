@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+
+	"boot.williamsavvas.tv/internal/headers"
 )
 
 type RequestLine struct {
@@ -14,50 +17,125 @@ type RequestLine struct {
 }
 
 type parserState string
-
 const (
-	StateInit parserState = "init"
-	StateDone parserState = "done"
-	StateError parserState = "error"
+	StateInit    parserState = "init"
+	StateDone    parserState = "done"
+	StateHeaders parserState = "headers"
+	StateBody    parserState = "body"
+	StateError   parserState = "error"
 )
 
 type Request struct {
 	RequestLine RequestLine
+	Headers     *headers.Headers
+	Body        []byte
+
 	state       parserState
+}
+
+func getInt(headers *headers.Headers, name string, defaultValue int) int {
+	val, ok := headers.Get(name)
+	if !ok {
+		return defaultValue
+	}
+
+	value, err := strconv.Atoi(val)
+	if err != nil {
+		return defaultValue
+	}
+
+	return value
 }
 
 func newRequest() *Request {
 	return &Request{
-		state: StateInit,
+		state:   StateInit,
+		Headers: headers.NewHeaders(),
+		Body:    []byte{},
 	}
+}
+
+func (r *Request) hasBody() bool {
+	length := getInt(r.Headers, "content-length", -1)
+	return length > 0
 }
 
 func (r *Request) parse(data []byte) (int, error) {
 	read := 0
-outer:
+
+dance:
 	for {
+		currentData := data[read:]
+
 		switch r.state {
 		case StateError:
 			return 0, ErrorRequestInErrorState
 
 		case StateInit:
-			rl, n, err := parseRequestLine(data[read:])
+			rl, n, err := parseRequestLine(currentData)
+			if err != nil {
+				r.state = StateError
+				return 0, err
+			}
+
+			// if n is 0, then we have not read enough data to parse the request line
+			if 0 == n {
+				break dance
+			}
+
+			r.RequestLine = *rl
+			read += n
+
+			r.state = StateHeaders
+
+		case StateHeaders:
+			n, done, err := r.Headers.Parse(currentData)
 			if err != nil {
 				r.state = StateError
 				return 0, err
 			}
 
 			if 0 == n {
-				break outer
+				break dance
 			}
 
-			r.RequestLine = *rl
 			read += n
-			
-			r.state = StateDone
+
+			if done {
+				r.state = StateBody
+			}
+
+		case StateBody:
+			if !r.hasBody() {
+				r.state = StateDone
+				break dance
+			}
+
+			if len(currentData) == 0 {
+				break dance
+			}
+
+			length := getInt(r.Headers, "content-length", 0)
+			if len(r.Body) >= length {
+				r.state = StateDone
+				break dance
+			}
+
+			remaining := min(length - len(r.Body), len(currentData))
+			if remaining > 0 {
+				r.Body = append(r.Body, currentData[:remaining]...)
+				read += remaining
+			}
+
+			if len(r.Body) >= length {
+				r.state = StateDone
+			}
 
 		case StateDone:
-			break outer
+			break dance
+
+		default:
+			panic("somehow we have broken the statemachine, gulp")
 		}
 	}
 	return read, nil
@@ -91,10 +169,10 @@ func parseRequestLine(b []byte) (*RequestLine, int, error) {
 	}
 
 	httpParts := bytes.Split(parts[2], []byte("/"))
-	if 	len(httpParts) != 2 || 
+	if len(httpParts) != 2 ||
 		!bytes.Equal(httpParts[0], []byte("HTTP")) ||
 		!bytes.Equal(httpParts[1], []byte("1.1")) {
-			return nil, 0, ErrorMalformedRequestLine
+		return nil, 0, ErrorUnsupportedHttpVersion
 	}
 
 	rl := &RequestLine{
@@ -112,23 +190,30 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 	// NOTE: the buffer could get overflowed if the request is too large, but we will ignore that for now
 	buf := make([]byte, 1024)
 	bufLen := 0
+
 	for !request.done() {
 		n, err := reader.Read(buf[bufLen:])
-		if err != nil && err != io.EOF {
+		if err != nil {
 			return nil, errors.Join(
 				fmt.Errorf("unable to read from reader"),
 				err,
 			)
 		}
 
-		bufLen += n
-		readN, err := request.parse(buf[:bufLen])
-		if err != nil {
-			return nil, err
+		if n > 0 {
+			bufLen += n
+			readN, err := request.parse(buf[:bufLen])
+			if err != nil {
+				return nil, err
+			}
+
+			copy(buf, buf[readN:bufLen])
+			bufLen -= readN
 		}
 
-		copy(buf, buf[readN:bufLen])
-		bufLen -= readN
+		if err == io.EOF && !request.done() {
+			return nil, fmt.Errorf("unexpected EOF while parsing request")
+		}
 	}
 
 	return request, nil

@@ -8,7 +8,7 @@ DTLS - TLS over UDP
 
 ## Network Test: 
 
-TCP (tea sea pee)
+### TCP (tea sea pee)
 
 in one terminal:
 go run . | tee /tmp/tcp.txt
@@ -17,14 +17,20 @@ go run . | tee /tmp/tcp.txt
 in another terminal use (netcat):
 nc -v localhost 42069
 
-UDP
+
+
+### UDP
 ...
 
-HTTP
+### HTTP
 
 GET: curl http://localhost:42069/coffee
 POST: curl -X POST -H "Content-Type: application/json" -d '{"flavor": "dark"}' http://localhost:42069/coffee (note: that you need to close the connection (nc) before the body shows. Why?)
 
+
+curl -X POST http://localhost:42069/coffee \
+-H 'Content-Type: application/json' \
+-d '{"type": "dark mode", "size": "medium"}'
 
 
 
@@ -45,6 +51,7 @@ field-name:
 field-name:
 \r\n
 [optional message-body]
+[optional trailer] (could be something like a checksum of a file)
 
 GET /cats HTTP/1.1\r\n
 Host: meowtown.catnet\r\n

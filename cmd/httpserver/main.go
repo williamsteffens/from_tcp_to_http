@@ -1,12 +1,16 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"boot.williamsavvas.tv/internal/headers"
 	"boot.williamsavvas.tv/internal/request"
 	"boot.williamsavvas.tv/internal/response"
 	"boot.williamsavvas.tv/internal/server"
@@ -64,12 +68,61 @@ func main() {
 			body := respond200()
 			status := response.StatusOK
 
-			if req.RequestLine.RequestTarget != "/yourproblem" {
+			if req.RequestLine.RequestTarget == "/yourproblem" {
 				body = respond400()
 				status = response.StatusBadRequest
-			} else if req.RequestLine.RequestTarget != "/myproblem" {
+			} else if req.RequestLine.RequestTarget == "/myproblem" {
 				body = respond500()
 				status = response.StatusInternalServerError
+			} else if req.RequestLine.RequestTarget == "/video" {
+				f, err := os.ReadFile("assets/vim.mp4")
+				if err != nil {
+					fmt.Println("Error reading video file:", err)
+					body = respond500()
+					status = response.StatusInternalServerError 
+				} else {
+					body = f
+					h.Replace("Content-Length", fmt.Sprintf("%d", len(body)))
+					h.Replace("Content-Type", "video/mp4")
+				}
+			} else if strings.HasPrefix(req.RequestLine.RequestTarget, "/httpbin/") {
+				target := req.RequestLine.RequestTarget[len("/httpbin/"):]
+				res, err := http.Get("https://httpbin.org/" + target)			
+				if err != nil {
+					fmt.Println("Error making request to httpbin:", err)
+					body = respond500()
+					status = response.StatusInternalServerError
+				} else {
+					w.WriteStatusLine(response.StatusOK)
+
+					h.Delete("Content-Length")
+					h.Replace("Transfer-Encoding", "chunked")
+					h.Replace("Content-Type", "text/plain")
+					h.Set("Trailer", "X-Content-Length")
+					h.Set("Trailer", "X-Content-SHA256")
+					w.WriteHeaders(h)
+					
+					fullBody := []byte{}
+					for {
+						data := make([]byte, 32)
+						n, err :=res.Body.Read(data)
+						if err != nil {
+							break							
+						}
+
+						fullBody = append(fullBody, data[:n]...)
+						w.WriteBody(fmt.Appendf(nil, "%x\r\n", n))
+						w.WriteBody(data[:n])
+						w.WriteBody([]byte("\r\n"))
+					}
+					w.WriteBody([]byte("0\r\n"))
+					trailers := headers.NewHeaders()
+					trailers.Set("X-Content-Length", fmt.Sprintf("%d", len(fullBody)))
+					trailers.Set("X-Content-SHA256", fmt.Sprintf("%x", sha256.Sum256(fullBody)))
+					w.WriteHeaders(trailers)
+
+					return
+				}
 			}
 
 			h.Replace("Content-Length", fmt.Sprintf("%d", len(body)))

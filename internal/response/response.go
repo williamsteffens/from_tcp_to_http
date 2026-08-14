@@ -119,6 +119,10 @@ func (w *Writer) WriteBody(p []byte) (int, error) {
 	return n, err
 }
 
-func (w *Writer) WriteChunkedBody(p []byte) (int, error)
 
-func (w *Writer) WriteChunkedBodyDone() (int, error)
+// trailers... are... headers... and headers... are... field... lines...
+// func (w *Writer) WriteTrailers(h headers.Headers) error 
+
+// func (w *Writer) WriteChunkedBody(p []byte) (int, error)
+
+// func (w *Writer) WriteChunkedBodyDone() (int, error)
